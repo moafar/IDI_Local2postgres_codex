@@ -1,0 +1,221 @@
+name: activitat_compl_metges
+
+source:
+  type: csv
+  path: activitat_compl_metges_202610.csv
+  encoding: utf-8-sig
+  delimiter: ";"
+  header_row: 1
+
+processing:
+  drop_empty_rows: true
+  drop_empty_columns: false
+  trim_strings: all
+
+validation:
+  required_columns:
+    - Agenda codi
+    - Agenda desc
+    - Any prestació (YYYY)
+    - Centre SAP codi (Hospital)
+    - Centre SAP desc (Hospital)
+    - Codificació genèrica codi
+    - Codificació genèrica desc
+    - Data prestació
+    - Dia setmana prestació (desc)
+    - Diagnòstic de l'ordre clínica codi
+    - Diagnòstic de l'ordre clínica desc
+    - Diagnòstic o Seguiment
+    - Hora prestació
+    - Institució
+    - Interlocutor/Metge sol·licitant codi (ordre)
+    - Interlocutor/Metge sol·licitant desc (ordre)
+    - Màquina de la prestació codi
+    - Màquina de la prestació desc
+    - Mes prestació (MM)
+    - Metge Radiologia Docum. Allibera codi
+    - Metge Radiologia Docum. Allibera desc
+    - Metge Radiologia Docum. Informa codi
+    - Metge Radiologia Docum. Informa desc
+    - Metge Radiologia Docum. Revisa codi
+    - Metge Radiologia Docum. Revisa desc
+    - Modalitat tipus codi
+    - Nivell 1 codi
+    - Nivell 1 desc
+    - Pacient (NHC)
+    - Prestació codi
+    - Prestació desc
+    - Prestació estat codi
+    - Prestació nivell 9 codi
+    - Prestació nivell 9 desc
+    - Prestació prioritat codi
+    - Prestació tipus
+    - Servei sol·licitant codi (ordre)
+    - Servei sol·licitant desc (ordre)
+    - Tipus episodi codi
+    - UP sol·licitant codi
+    - UP sol·licitant desc
+    - UP sol·licitant entitat proveïdora codi
+    - UP sol·licitant entitat proveïdora desc
+    - UP sol·licitant tipus
+    - UT Gestora codi
+    - UT Gestora desc
+    - UT sol·licitant codi
+    - UT sol·licitant desc
+    - Número de prestacions
+    - Temps entre ordre clínica i data de prestació realitzada (dies)
+    - Temps entre ordre clínica i data de Realitazacio Informe (dies)
+    - Temps entre ordre clínica i data informe (dies)
+    - Temps entre prestació realitzada i data d'informe (dies)
+    - v_Centre Codi
+    - v_Centre descriptiu
+    - v_Direcció Clínica
+    - v_Institució corregida
+    - v_Màquina descripció
+    - v_Prestació descripció
+    - v_Resum Sol·licitant
+    - v_Torn
+    - v_UP Sol·licitant Corregida
+    - v_UP Sol·licitant Entitat Corregida
+    - v_UT Gestora corregida
+  missing_columns_policy: error
+  duplicate_policy: warning
+
+output:
+  processed_filename: activitat_compl_metges_processed.csv
+  report_filename: activitat_compl_metges_report.json
+
+load:
+  target_table: activitat_compl_metges
+  load_mode: replace_partition
+  partition_column: any_prestacio
+  reload_existing_hash: false
+  column_mapping:
+    - source: Agenda codi
+      target: agenda_codi
+    - source: Agenda desc
+      target: agenda_descripcio
+    - source: Any prestació (YYYY)
+      target: any_prestacio
+    - source: Centre SAP codi (Hospital)
+      target: centre_sap_codi
+    - source: Centre SAP desc (Hospital)
+      target: centre_sap_descripcio
+    - source: Codificació genèrica codi
+      target: codificacio_generica_codi
+    - source: Codificació genèrica desc
+      target: codificacio_generica_descripcio
+    - source: Data prestació
+      target: data_prestacio
+    - source: Dia setmana prestació (desc)
+      target: dia_setmana_prestacio
+    - source: Diagnòstic de l'ordre clínica codi
+      target: diagnostic_ordre_clinica_codi
+    - source: Diagnòstic de l'ordre clínica desc
+      target: diagnostic_ordre_clinica_descripcio
+    - source: Diagnòstic o Seguiment
+      target: diagnostic_o_seguiment
+    - source: Hora prestació
+      target: hora_prestacio
+    - source: Institució
+      target: institucio
+    - source: Interlocutor/Metge sol·licitant codi (ordre)
+      target: metge_solicitant_codi
+    - source: Interlocutor/Metge sol·licitant desc (ordre)
+      target: metge_solicitant_descripcio
+    - source: Màquina de la prestació codi
+      target: maquina_prestacio_codi
+    - source: Màquina de la prestació desc
+      target: maquina_prestacio_descripcio
+    - source: Mes prestació (MM)
+      target: mes_prestacio
+    - source: Metge Radiologia Docum. Allibera codi
+      target: metge_radiologia_allibera_codi
+    - source: Metge Radiologia Docum. Allibera desc
+      target: metge_radiologia_allibera_descripcio
+    - source: Metge Radiologia Docum. Informa codi
+      target: metge_radiologia_informa_codi
+    - source: Metge Radiologia Docum. Informa desc
+      target: metge_radiologia_informa_descripcio
+    - source: Metge Radiologia Docum. Revisa codi
+      target: metge_radiologia_revisa_codi
+    - source: Metge Radiologia Docum. Revisa desc
+      target: metge_radiologia_revisa_descripcio
+    - source: Modalitat tipus codi
+      target: modalitat_tipus_codi
+    - source: Nivell 1 codi
+      target: nivell_1_codi
+    - source: Nivell 1 desc
+      target: nivell_1_descripcio
+    - source: Pacient (NHC)
+      target: pacient_nhc
+    - source: Prestació codi
+      target: prestacio_codi
+    - source: Prestació desc
+      target: prestacio_descripcio_origen
+    - source: Prestació estat codi
+      target: prestacio_estat_codi
+    - source: Prestació nivell 9 codi
+      target: prestacio_nivell_9_codi
+    - source: Prestació nivell 9 desc
+      target: prestacio_nivell_9_descripcio
+    - source: Prestació prioritat codi
+      target: prestacio_prioritat_codi
+    - source: Prestació tipus
+      target: prestacio_tipus
+    - source: Servei sol·licitant codi (ordre)
+      target: servei_solicitant_codi
+    - source: Servei sol·licitant desc (ordre)
+      target: servei_solicitant_descripcio
+    - source: Tipus episodi codi
+      target: tipus_episodi_codi
+    - source: UP sol·licitant codi
+      target: up_solicitant_codi
+    - source: UP sol·licitant desc
+      target: up_solicitant_descripcio
+    - source: UP sol·licitant entitat proveïdora codi
+      target: up_solicitant_entitat_proveidora_codi
+    - source: UP sol·licitant entitat proveïdora desc
+      target: up_solicitant_entitat_proveidora_descripcio
+    - source: UP sol·licitant tipus
+      target: up_solicitant_tipus
+    - source: UT Gestora codi
+      target: ut_gestora_codi
+    - source: UT Gestora desc
+      target: ut_gestora_descripcio
+    - source: UT sol·licitant codi
+      target: ut_solicitant_codi
+    - source: UT sol·licitant desc
+      target: ut_solicitant_descripcio
+    - source: Número de prestacions
+      target: numero_prestacions
+    - source: Temps entre ordre clínica i data de prestació realitzada (dies)
+      target: dies_ordre_a_prestacio_realitzada
+    - source: Temps entre ordre clínica i data de Realitazacio Informe (dies)
+      target: dies_ordre_a_realitzacio_informe
+    - source: Temps entre ordre clínica i data informe (dies)
+      target: dies_ordre_a_informe
+    - source: Temps entre prestació realitzada i data d'informe (dies)
+      target: dies_prestacio_realitzada_a_informe
+    - source: v_Centre Codi
+      target: centre_codi
+    - source: v_Centre descriptiu
+      target: centre_descripcio
+    - source: v_Direcció Clínica
+      target: direccio_clinica
+    - source: v_Institució corregida
+      target: institucio_corregida
+    - source: v_Màquina descripció
+      target: maquina_descripcio
+    - source: v_Prestació descripció
+      target: prestacio_descripcio
+    - source: v_Resum Sol·licitant
+      target: resum_solicitant
+    - source: v_Torn
+      target: torn
+    - source: v_UP Sol·licitant Corregida
+      target: up_solicitant_corregida
+    - source: v_UP Sol·licitant Entitat Corregida
+      target: up_solicitant_entitat_corregida
+    - source: v_UT Gestora corregida
+      target: ut_gestora_corregida

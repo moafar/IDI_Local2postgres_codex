@@ -20,6 +20,7 @@ from up_to_postgresql.loading import (
 )
 from up_to_postgresql.readers import read_source
 from up_to_postgresql.source import resolve_source_path
+from up_to_postgresql.transforms import activitat_compl_metges as metges
 from up_to_postgresql.transforms import prestacions_pendents as pending
 
 
@@ -79,6 +80,8 @@ def run_flow(
         return _run_flow(
             config, load, connection_factory, password_provider, confirm_callback, snapshot
         )
+    except metges.MetgesContractError as error:
+        raise FlowRunError(str(error)) from error
     except Exception as error:
         if snapshot is None:
             raise
@@ -113,7 +116,8 @@ def _run_flow(
 ) -> FlowRunResult:
     _status(config, "Iniciando pipeline")
     prepared_password: str | None = None
-    if load and snapshot is None:
+    is_metges = config.name == metges.FLOW_NAME
+    if load and snapshot is None and not is_metges:
         _status(config, "Preparando carga a PostgreSQL")
         prepared_password = prepare_postgresql_load(
             config,
@@ -126,6 +130,14 @@ def _run_flow(
         raise pending.PendingSnapshotError(f"Expected source {pending.SOURCE_FILENAME}.")
     source_path = resolve_source_path(config)
     _status(config, f"Leyendo archivo: {source_path}")
+    if is_metges:
+        source = config.data["source"]
+        year, cutoff_month, record_count = metges.check_source(
+            source_path,
+            encoding=source["encoding"],
+            delimiter=source["delimiter"],
+            expected=_validation(config)["required_columns"],
+        )
     if snapshot is not None:
         with source_path.open("rb") as source:
             snapshot["source_hash"] = file_digest(source, "sha256").hexdigest()
@@ -136,6 +148,10 @@ def _run_flow(
         ]
         records = pending.check_csv(source_path, expected_header, snapshot)
     frame = read_source(config)
+    if is_metges and (
+        len(frame) != record_count or not isinstance(frame.index, pd.RangeIndex)
+    ):
+        raise FlowRunError("CSV reader did not preserve the expected detail.")
     if snapshot is not None:
         if (
             list(frame.columns) != expected_header
@@ -174,6 +190,8 @@ def _run_flow(
         transformed = pending.transform(frame, _transformations(config)[0], snapshot)
     else:
         transformed = _apply_transformations(cleaned, config)
+    if is_metges:
+        metges.check_period(transformed, year, cutoff_month)
     transformed = _project_mapped_columns(transformed, config)
     transformation_names = _transformation_names(config)
     _status(
@@ -212,20 +230,24 @@ def _run_flow(
     report_path = output_dir / _output_name(
         config, "report_filename", f"{config.name}_report.json"
     )
-    if snapshot is not None:
-        if load:
+    if load and (snapshot is not None or is_metges):
+        if snapshot is not None:
             snapshot["stage"] = "load_confirmation"
-            prepared_password = prepare_postgresql_load(
-                config,
-                password_provider=password_provider,
-                confirm_callback=confirm_callback,
-            )
-        else:
+        prepared_password = prepare_postgresql_load(
+            config,
+            password_provider=password_provider,
+            confirm_callback=confirm_callback,
+        )
+    if snapshot is not None:
+        if not load:
             report_path = _pending_report_path(config, "preview")
         snapshot["stage"] = "processed_output"
 
     _status(config, f"Escribiendo archivo procesado: {processed_path}")
-    transformed.to_csv(processed_path, index=False, encoding="utf-8")
+    output_header = True
+    if is_metges:
+        output_header = [item["target"] for item in config.data["load"]["column_mapping"]]
+    transformed.to_csv(processed_path, index=False, encoding="utf-8", header=output_header)
     postgresql_result = None
     if load:
         _status(config, "Iniciando carga a PostgreSQL")
