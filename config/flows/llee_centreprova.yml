@@ -1,7 +1,6 @@
 name: llee_centreprova
 source:
   type: xlsx
-  path: llee_centreprova.xlsx
   sheet: llee_centreprova
   header_row: 1
 processing:

@@ -5,26 +5,60 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 import re
+from typing import Any
 
 import pandas as pd
 
+from up_to_postgresql.transforms import (
+    FlowTransformation,
+    TransformationError,
+    compile_filename_pattern,
+)
+
 
 FLOW_NAME = "activitat_compl_metges"
-FILENAME = re.compile(r"activitat_compl_metges_([0-9]{4})(0[1-9]|1[0-2])\.csv")
 SERVICE_COLUMNS = ("Any prestació (YYYY)", "Mes prestació (MM)", "Data prestació")
 MONTH = re.compile(r"0?[1-9]|1[0-2]")
 SERVICE_DATE = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{2})")
 
 
-class MetgesContractError(ValueError):
+class MetgesContractError(TransformationError):
     """The export does not meet the publication contract."""
 
 
+class Transformation(FlowTransformation):
+    @staticmethod
+    def validate_config(config: dict[str, Any], settings: dict[str, Any]) -> None:
+        compile_filename_pattern(settings)
+
+    def before_read(self, path: Path) -> None:
+        source = self.config["source"]
+        self.year, self.cutoff_month, self.record_count = check_source(
+            path,
+            encoding=source["encoding"],
+            delimiter=source["delimiter"],
+            expected=self.config["validation"]["required_columns"],
+            filename=compile_filename_pattern(self.settings),
+        )
+
+    def after_read(self, frame: pd.DataFrame) -> None:
+        if len(frame) != self.record_count or not isinstance(frame.index, pd.RangeIndex):
+            raise MetgesContractError("CSV reader did not preserve the expected detail.")
+
+    def transform(self, frame: pd.DataFrame) -> None:
+        check_period(frame, self.year, self.cutoff_month)
+
+
 def check_source(
-    path: Path, *, encoding: str, delimiter: str, expected: list[str]
+    path: Path,
+    *,
+    encoding: str,
+    delimiter: str,
+    expected: list[str],
+    filename: re.Pattern[str],
 ) -> tuple[str, int, int]:
-    period = FILENAME.fullmatch(path.name)
-    if period is None or period[1] == "0000":
+    period = filename.fullmatch(path.name)
+    if period is None or period["year"] == "0000":
         raise MetgesContractError(
             f"Expected {FLOW_NAME}_YYYYMM.csv with a valid period."
         )
@@ -55,7 +89,7 @@ def check_source(
     except (csv.Error, UnicodeError) as error:
         raise MetgesContractError("Malformed BusinessObjects CSV.") from error
 
-    return period[1], int(period[2]), count
+    return period["year"], int(period["month"]), count
 
 
 def _blank_line(row: list[str]) -> bool:

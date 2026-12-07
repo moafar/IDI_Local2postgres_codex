@@ -638,14 +638,17 @@ def test_replace_partition_reload_existing_hash_updates_load_control(
     assert any("on conflict" in sql.lower() for sql, _params in connection.statements)
 
 
-def test_replace_partition_rolls_back_when_insert_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("mode", "partition_column"), [
+    ("replace", None), ("replace_partition", "id"),
+])
+def test_replacement_rolls_back_when_insert_fails(tmp_path, mode, partition_column) -> None:
     connection = FakeConnection()
     connection.rows = [("2025", "Old"), ("2026", "Previous")]
     connection.fail_insert = True
 
     with pytest.raises(RuntimeError, match="insert failed"):
         load_to_postgresql(
-            base_config(tmp_path, load_mode="replace_partition", partition_column="id"),
+            base_config(tmp_path, load_mode=mode, partition_column=partition_column),
             pd.DataFrame({"id": ["2026"], "name": ["Current"]}),
             connection_factory=lambda **_kwargs: connection,
             password_provider=lambda: "secret",
@@ -654,7 +657,7 @@ def test_replace_partition_rolls_back_when_insert_fails(tmp_path: Path) -> None:
 
     assert connection.rows == [("2025", "Old"), ("2026", "Previous")]
     assert connection.rollbacks == 1
-    assert connection.load_control[-1]["load_mode"] == "replace_partition"
+    assert connection.load_control[-1]["load_mode"] == mode
     assert connection.load_control[-1]["status"] == "error"
 
 

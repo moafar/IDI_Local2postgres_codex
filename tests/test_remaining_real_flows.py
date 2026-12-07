@@ -17,6 +17,7 @@ from up_to_postgresql.config.resolver import resolve_flow_config
 from up_to_postgresql.config.schema import FlowConfig
 from up_to_postgresql.flows import run_flow
 from up_to_postgresql.readers import read_source
+from up_to_postgresql.source import with_source_path
 
 
 FLOW_CASES = {
@@ -289,7 +290,6 @@ def test_remaining_real_flow_config_contract(flow_name: str) -> None:
             "encoding": "utf-8",
             "delimiter": ";",
             "type": "csv",
-            "path": case["source"],
             "header_row": 1,
         }
     else:
@@ -297,7 +297,6 @@ def test_remaining_real_flow_config_contract(flow_name: str) -> None:
             "encoding": "utf-8",
             "delimiter": ",",
             "type": "xlsx",
-            "path": case["source"],
             "sheet": case["sheet"],
             "header_row": 1,
         }
@@ -330,7 +329,7 @@ def test_remaining_real_flow_reads_expected_columns(
 ) -> None:
     pytest.importorskip("pandas")
     case = FLOW_CASES[flow_name]
-    config = resolve_flow_config(flow_name, "test")
+    config = with_source_path(resolve_flow_config(flow_name, "test"), case["source"])
 
     if flow_name == "demanda":
         _build_demanda_csv(tmp_path)
@@ -361,7 +360,7 @@ def test_remaining_real_flow_writes_outputs_without_loading(
     source_shape = case.get("source_shape", case["shape"])
     rows_written = case["shape"][0]
     columns_written = case["shape"][1]
-    config = resolve_flow_config(flow_name, "test")
+    config = with_source_path(resolve_flow_config(flow_name, "test"), case["source"])
     if flow_name == "demanda":
         _build_demanda_csv(tmp_path)
         data = copy.deepcopy(config.data)

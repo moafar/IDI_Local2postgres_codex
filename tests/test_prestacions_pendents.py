@@ -1,19 +1,22 @@
 """Tests for the pending prestations snapshot using the configured runner."""
 
 import csv
+from hashlib import sha256
 import json
 from pathlib import Path
 
 import pytest
 
+from up_to_postgresql.cli import main
 from up_to_postgresql.config.resolver import resolve_flow_config
 from up_to_postgresql.config.schema import ConfigError, validate_flow_config
 from up_to_postgresql.flows import runner
 from up_to_postgresql.loading import PostgresqlLoadResult
+from up_to_postgresql.source import with_source_path
 from up_to_postgresql.transforms import prestacions_pendents as pending
 
 
-SOURCE = Path("data/input/test") / pending.SOURCE_FILENAME
+SOURCE = Path("data/input/test/prestacions_pendents_202610.csv")
 REPORT = "prestacions_pendents_report"
 INTERVENTIONAL = "Procediments intervencionistes"
 IDENTIFIER = pending.KEY[1]
@@ -25,7 +28,7 @@ def config(tmp_path):
     config.data["paths"].update(
         input_base_dir=str(tmp_path), output_base_dir=str(tmp_path)
     )
-    return config
+    return with_source_path(config, SOURCE.name)
 
 
 def input_columns(config):
@@ -47,7 +50,7 @@ def row(identifier="000042", **overrides):
 
 def write_source(config, rows, *, header=None):
     header = header if header is not None else input_columns(config)[:25]
-    source = Path(config.data["paths"]["input_base_dir"]) / pending.SOURCE_FILENAME
+    source = Path(config.data["paths"]["input_base_dir"]) / config.data["source"]["path"]
     with source.open("w", encoding="utf-8", newline="") as handle:
         handle.write('\n\n"Detall"\n\n\n\n')
         writer = csv.writer(handle, delimiter=";", quoting=csv.QUOTE_ALL)
@@ -66,7 +69,9 @@ def assert_controls(report, **expected):
 def test_resolves_snapshot_contract(env):
     config = resolve_flow_config(pending.FLOW_NAME, env)
     assert config.data["postgresql"]["schema"] == env
-    assert config.data["source"]["path"] == pending.SOURCE_FILENAME
+    assert "path" not in config.data["source"]
+    settings = config.data["transformations"][0]
+    assert "periode_informe" not in settings and "data_tall" not in settings
     assert config.data["source"]["header_row"] == 2
     assert config.data["load"]["target_table"] == pending.FLOW_NAME
     assert config.data["load"]["load_mode"] == "replace"
@@ -76,14 +81,20 @@ def test_resolves_snapshot_contract(env):
 @pytest.mark.parametrize(
     ("key", "value"),
     [
-        ("periode_informe", "2026-13"),
-        ("data_tall", "2026-02-29"),
+        ("filename_pattern", "["),
+        ("filename_pattern", r"([0-9]{6})[.]csv"),
         ("nivell_9_fragments", [""]),
     ],
 )
 def test_invalid_config(config, key, value):
     config.data["transformations"][0][key] = value
     with pytest.raises(ConfigError, match=key):
+        validate_flow_config(config.data)
+
+
+def test_invalid_mapping_is_blocked_during_configuration(config):
+    config.data["load"]["column_mapping"].pop()
+    with pytest.raises(ConfigError, match="25 source and six derived columns"):
         validate_flow_config(config.data)
 
 
@@ -183,7 +194,7 @@ def test_snapshot_rules_and_report(config):
     assert records["00012"]["Mes prestació número"] == "1"
     assert records["00013"]["Mes prestació número"] == "2"
     assert records["00001"]["Període informe"] == "2026-10"
-    assert records["00001"]["Data tall"] == "2026-11-09"
+    assert records["00001"]["Data tall"] == "2026-10-31"
     report = json.loads(result.report_path.read_text())
     assert_controls(
         report,
@@ -210,7 +221,9 @@ def test_transform_preserves_null_centre_and_accepts_missing_level_9(config):
             row("2", **{pending.DESCRIPTION: INTERVENTIONAL, pending.LEVEL_9: None}),
         ]
     )
-    output = pending.transform(frame, config.data["transformations"][0], {})
+    output = pending.transform(
+        frame, config.data["transformations"][0], {}, period="2026-10", cutoff="2026-10-31"
+    )
     assert output[IDENTIFIER].tolist() == ["1"]
     assert output["Centre nom"].isna().all()
 
@@ -228,7 +241,8 @@ def test_transform_preserves_null_centre_and_accepts_missing_level_9(config):
         ([row(**{pending.YEAR: "2027"})], "invalid_period_rows", 1),
         ([row(**{pending.PERIOD: "2026-00"})], "invalid_period_rows", 1),
         ([row(**{pending.COUNT: ""})], "invalid_count_rows", 1),
-        ([row(**{pending.COUNT: "-1"})], "invalid_count_rows", 1),
+        ([row(**{pending.COUNT: "-1", pending.DESCRIPTION: INTERVENTIONAL})],
+         "invalid_count_rows", 1),
         ([row(**{pending.COUNT: "2.5"})], "invalid_count_rows", 1),
         ([row(**{pending.COUNT: "2147483648"})], "invalid_count_rows", 1),
         ([row(**{pending.DESCRIPTION: INTERVENTIONAL})], "rows_included", 0),
@@ -278,28 +292,37 @@ def test_wrong_header(config, tmp_path):
 
 
 def test_publication_count_comes_from_loader_result(config, monkeypatch):
-    write_source(config, [row()])
-    monkeypatch.setattr(
-        runner, "prepare_postgresql_load", lambda *args, **kw: "test-password"
-    )
+    source = write_source(config, [row()])
+    confirmations = []
+    source_hash = sha256(source.read_bytes()).hexdigest()
 
     def fake_load(cfg, frame, **kwargs):
+        assert len(confirmations) == 1
+        assert str(source) in confirmations[0]
+        assert "test.prestacions_pendents using mode replace" in confirmations[0]
+        assert kwargs["confirmed"] and kwargs["password"] == "test-password"
         assert cfg.data["load"]["load_mode"] == "replace"
         assert frame["Mes"].tolist() == [1]
         return PostgresqlLoadResult(
             target_schema="test",
             target_table=pending.FLOW_NAME,
             load_mode="replace",
-            source_filename=pending.SOURCE_FILENAME,
-            source_hash="test-hash",
+            source_filename=str(source),
+            source_hash=source_hash,
             rows_loaded=1,
             status="success",
         )
 
     monkeypatch.setattr(runner, "load_to_postgresql", fake_load)
-    result = runner.run_flow(config, load=True)
+    result = runner.run_flow(
+        config, load=True,
+        password_provider=lambda: "test-password",
+        confirm_callback=lambda message: confirmations.append(message) or True,
+    )
     assert result.report_path.name == f"{REPORT}.json"
-    assert_controls(json.loads(result.report_path.read_text()), rows_published=1)
+    report = json.loads(result.report_path.read_text())
+    assert_controls(report, rows_published=1, source_hash=source_hash)
+    assert report["postgresql"]["source_hash"] == source_hash
 
 
 @pytest.mark.skipif(not SOURCE.is_file(), reason="Requires the local IDI sample CSV.")
@@ -321,4 +344,78 @@ def test_sample_reconciliation(config):
         excluded_mes=3,
         acumulat=252793,
         mes=27915,
+    )
+
+
+
+@pytest.mark.parametrize(("period", "cutoff"), [
+    ("2026-11", "2026-11-30"),
+    ("2027-02", "2027-02-28"),
+    ("2028-02", "2028-02-29"),
+])
+def test_cli_derives_monthly_metadata(config, monkeypatch, period, cutoff):
+    config.data["source"].pop("path")
+    monkeypatch.setattr("up_to_postgresql.cli.resolve_flow_config", lambda *args: config)
+    filename = f"prestacions_pendents_{period.replace('-', '')}.csv"
+    bound = with_source_path(config, filename)
+    source = write_source(bound, [
+        row(**{pending.PERIOD: period, pending.YEAR: period[:4], pending.SERVICE_DATE: ""}),
+        row("other", **{pending.COUNT: "2"}),
+    ])
+    assert main(["--flow", pending.FLOW_NAME, "--env", "test", "--source", filename,
+                 "--execute"]) == 0
+    output = source.parent
+    report = json.loads((output / f"{REPORT}_preview.json").read_text())
+    assert_controls(
+        report, periode_informe=period, data_tall=cutoff, mes=1, acumulat=3,
+        rows_published=0, status="success",
+    )
+    assert report["source"]["path"] == str(source)
+    with (output / "prestacions_pendents_processed.csv").open(newline="") as stream:
+        first, second = list(csv.DictReader(stream))
+    assert (first["Període informe"], first["Data tall"], first["Mes"]) == (period, cutoff, "1")
+    assert (second["Mes"], second["Acumulat"]) == ("0", "2")
+
+
+@pytest.mark.parametrize("filename", [
+    "prestacions_pendents.csv", "prestacions_pendents_202600.csv",
+    "prestacions_pendents_202613.csv", "prestacions_pendents_000011.csv",
+    "prestacions_pendents_202611.csv.bak",
+])
+def test_invalid_monthly_filename_is_rejected_before_reading(config, monkeypatch, filename):
+    config = with_source_path(config, filename)
+    source = write_source(config, [row()])
+    monkeypatch.setattr(runner, "read_source", lambda *_: pytest.fail("reader called"))
+    with pytest.raises(runner.FlowRunError, match="YYYYMM.csv with a valid period"):
+        runner.run_flow(config, load=True)
+    report = json.loads((source.parent / f"{REPORT}_error.json").read_text())
+    assert_controls(report, stage="read", rows_published=0, status="error")
+    assert "periode_informe" not in report and "data_tall" not in report
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_failed_or_cancelled_publication_preserves_previous_report(
+    config, monkeypatch, confirmed,
+):
+    source = write_source(config, [row()])
+    previous = source.parent / f"{REPORT}.json"
+    previous.write_text("previous successful publication")
+
+    def fail_load(*args, **kwargs):
+        assert confirmed
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(runner, "load_to_postgresql", fail_load)
+    with pytest.raises(runner.FlowRunError):
+        runner.run_flow(
+            config, load=True, confirm_callback=lambda _message: confirmed,
+            password_provider=lambda: "test-password" if confirmed else pytest.fail("password"),
+        )
+
+    assert previous.read_text() == "previous successful publication"
+    error_content = (source.parent / f"{REPORT}_error.json").read_text()
+    assert "internal detail" not in error_content
+    assert_controls(
+        json.loads(error_content), rows_published=0, status="error",
+        stage="load" if confirmed else "load_confirmation",
     )

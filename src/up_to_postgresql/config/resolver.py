@@ -10,7 +10,12 @@ import re
 import shlex
 from typing import Any
 
-from up_to_postgresql.config.schema import FlowConfig, validate_env, validate_flow_config
+from up_to_postgresql.config.schema import (
+    ConfigError,
+    FlowConfig,
+    validate_env,
+    validate_flow_config,
+)
 
 
 class YamlSubsetError(ValueError):
@@ -28,6 +33,9 @@ def resolve_flow_config(
 
     merged = merge_recursive(common, env_config)
     merged = merge_recursive(merged, flow_config)
+    source = merged.get("source")
+    if isinstance(source, Mapping) and "path" in source:
+        raise ConfigError("Declare the source filename with --source, outside the YAML.")
     return validate_flow_config(merged, expected_name=flow, env=env)
 
 

@@ -9,10 +9,13 @@ import pandas as pd
 from up_to_postgresql.config.resolver import resolve_flow_config
 from up_to_postgresql.config.schema import FlowConfig
 from up_to_postgresql.flows import run_flow
+from up_to_postgresql.source import with_source_path
 
 
 def test_llee_centreprova_reads_real_file_and_writes_outputs(tmp_path: Path) -> None:
-    config = resolve_flow_config("llee_centreprova", "test")
+    config = with_source_path(
+        resolve_flow_config("llee_centreprova", "test"), "llee_centreprova.xlsx"
+    )
     config.data["paths"]["output_base_dir"] = str(tmp_path)
 
     result = run_flow(config)

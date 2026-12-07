@@ -4,10 +4,11 @@
 import pytest
 
 from up_to_postgresql.cli import main
+from up_to_postgresql.registry import FlowRegistry
 
 
 def test_cli_accepts_flow_and_env(capsys: pytest.CaptureFixture[str]) -> None:
-    exit_code = main(["--flow", "llee_centreprova", "--env", "test"])
+    exit_code = main(["--flow", "llee_centreprova", "--env", "test", "--source", "llee.xlsx"])
 
     captured = capsys.readouterr()
 
@@ -17,7 +18,7 @@ def test_cli_accepts_flow_and_env(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_cli_accepts_prd_env(capsys: pytest.CaptureFixture[str]) -> None:
-    exit_code = main(["--flow", "demanda", "--env", "prd"])
+    exit_code = main(["--flow", "demanda", "--env", "prd", "--source", "Demanda.csv"])
 
     captured = capsys.readouterr()
 
@@ -28,7 +29,7 @@ def test_cli_accepts_prd_env(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_cli_rejects_invalid_env() -> None:
     with pytest.raises(SystemExit) as error:
-        main(["--flow", "llee_centreprova", "--env", "dev"])
+        main(["--flow", "llee_centreprova", "--env", "dev", "--source", "llee.xlsx"])
 
     assert error.value.code == 2
 
@@ -63,14 +64,16 @@ def test_cli_execute_without_load_does_not_enable_postgresql(
 
     monkeypatch.setattr("up_to_postgresql.cli.run_flow", fake_run_flow)
 
-    exit_code = main(["--flow", "llee_centreprova", "--env", "test", "--execute"])
+    exit_code = main(
+        ["--flow", "llee_centreprova", "--env", "test", "--source", "llee.xlsx", "--execute"]
+    )
 
     assert exit_code == 0
     assert calls == [False]
     assert "Type LOAD" not in capsys.readouterr().out
 
 
-def test_cli_source_overrides_config_only_for_run(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_binds_source_only_for_run(monkeypatch: pytest.MonkeyPatch) -> None:
     captured = {}
 
     def fake_run_flow(config: object, *, load: bool = False) -> None:
@@ -87,17 +90,37 @@ def test_cli_source_overrides_config_only_for_run(monkeypatch: pytest.MonkeyPatc
             "test",
             "--execute",
             "--source",
-            "overrides/llee_mensual.xlsx",
+            "llee_mensual.xlsx",
         ]
     )
 
     assert exit_code == 0
-    assert captured["source"]["path"] == "overrides/llee_mensual.xlsx"
+    assert captured["source"]["path"] == "llee_mensual.xlsx"
     assert captured["load"] is False
 
 
 def test_cli_rejects_load_without_execute() -> None:
     with pytest.raises(SystemExit) as error:
-        main(["--flow", "llee_centreprova", "--env", "test", "--load"])
+        main(["--flow", "llee_centreprova", "--env", "test", "--source", "llee.xlsx", "--load"])
 
     assert error.value.code == 2
+
+
+
+@pytest.mark.parametrize("flow", FlowRegistry().discover())
+def test_cli_requires_explicit_source_for_every_flow(flow, capsys) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--flow", flow, "--env", "test"])
+
+    assert error.value.code == 2
+    assert "required: --source" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("source", ["", ".", "..", "/tmp/file.csv", "sub/file.csv",
+                                    "sub\\file.csv", "C:file.csv", "./file.csv"])
+def test_cli_rejects_source_paths(source, capsys) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--flow", "demanda", "--env", "test", "--source", source])
+
+    assert error.value.code == 2
+    assert "filename without directories" in capsys.readouterr().err

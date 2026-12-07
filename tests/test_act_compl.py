@@ -15,7 +15,6 @@ from up_to_postgresql.readers import read_source
 
 
 FLOW_NAME = "act_compl"
-SOURCE_PATH = "act_compl/_EXTRACCIO_activitat_complementaria_sample.xlsx"
 SHEET_NAME = "activitat_complementaria"
 
 EXPECTED_COLUMNS = [
@@ -172,7 +171,6 @@ def test_act_compl_config_uses_real_xlsx_and_replace_partition() -> None:
         "encoding": "utf-8",
         "delimiter": ",",
         "type": "xlsx",
-        "path": SOURCE_PATH,
         "sheet": SHEET_NAME,
         "header_row": 2,
     }

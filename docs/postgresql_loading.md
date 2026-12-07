@@ -6,7 +6,7 @@ Ejemplo en `test`:
 
 ```bash
 export POSTGRES_PASSWORD='...'
-python -m up_to_postgresql --flow llee_centreprova --env test --execute --load
+python -m up_to_postgresql --flow llee_centreprova --env test --source llee_centreprova202608.xlsx --execute --load
 ```
 
 Si `POSTGRES_PASSWORD` no existe, la aplicación pide la contraseña

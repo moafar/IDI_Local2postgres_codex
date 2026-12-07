@@ -17,18 +17,21 @@ La configuración se compone de:
 - `config/env/test.yml` o `config/env/prd.yml`
 - `config/flows/<flow>.yml`
 
-El identificador del flujo es el nombre del archivo YAML sin extensión y debe coincidir con `name` cuando se declara.
+El identificador del flujo es el nombre del archivo YAML sin extensión y debe coincidir con `name` cuando se declara. El YAML declara el contrato de entrada, transformación, validación, salida y carga. Las reglas específicas que requieren código se resuelven en `transforms/` a través de `transformations`. El runner organiza las etapas comunes.
 
 ## Flujos reales
 
 Los flujos reales actuales son:
 
 - `activitat_actual`
+- `act_compl`
+- `activitat_compl_metges`
 - `llee_centreprova`
 - `llee_trams_demora`
 - `td_ambulatoris`
 - `td_urgencies`
 - `demanda`
+- `prestacions_pendents`
 
 Todos escriben una salida procesada y un reporte bajo `paths.output_base_dir`.
 
@@ -37,7 +40,7 @@ Todos escriben una salida procesada y un reporte bajo `paths.output_base_dir`.
 Uso básico:
 
 ```bash
-python -m up_to_postgresql --flow <flow> --env {test,prd} [--execute] [--load] [--source <ruta>]
+python -m up_to_postgresql --flow <flow> --env {test,prd} --source <archivo> [--execute] [--load]
 ```
 
 Opciones:
@@ -46,13 +49,12 @@ Opciones:
 - `--env`: entorno de ejecución, `test` o `prd`.
 - `--execute`: ejecuta el procesamiento del fichero.
 - `--load`: carga en PostgreSQL. Requiere `--execute`.
-- `--source`: sustituye en memoria `source.path` para esta ejecución. La ruta es relativa a `paths.input_base_dir`.
+- `--source` es obligatorio. Indica solo el nombre del archivo dentro de `paths.input_base_dir` del entorno.
 
 Reglas relevantes:
 
-- Sin `--execute`, el CLI solo resuelve la configuración del flujo.
+- Sin `--execute`, la CLI resuelve la configuración y valida la sintaxis del nombre. Con `--execute` comprueba la existencia del archivo y aplica el contrato de origen.
 - Sin `--load`, no se toca PostgreSQL.
-- `--source` no modifica YAML, solo la configuración en memoria de esa ejecución.
 - `--load` sin `--execute` se rechaza.
 - La contraseña de PostgreSQL puede definirse mediante `POSTGRES_PASSWORD` o introducirse cuando la aplicación la solicite.
 
@@ -69,19 +71,6 @@ Carga con `--load`:
 ```bash
 python -m up_to_postgresql   --flow llee_centreprova   --env test   --execute   --load   --source llee_centreprova202608.xlsx
 ```
-
-Carga usando `--source`:
-
-```bash
-python -m up_to_postgresql \
-  --flow llee_centreprova \
-  --env test \
-  --source overrides/llee_mensual.xlsx \
-  --execute \
-  --load
-```
-
-En este último caso, el archivo indicado se resuelve respecto a `paths.input_base_dir` y solo afecta a esa ejecución.
 
 ## Rutas y ficheros
 
@@ -112,14 +101,10 @@ Cuándo aplica cada uno:
 
 - `append` es el modo de `llee_centreprova`, `llee_trams_demora`, `td_ambulatoris` y `td_urgencies`.
 - `fail` existe como modo soportado por el loader y se usa como control de seguridad cuando se quiere impedir sobreescritura si la tabla ya tiene datos.
-- `replace` existe como modo soportado por el loader y se usa cuando se quiere rehacer por completo la tabla destino.
-- `replace_partition` es el modo de `activitat_actual` y `demanda`.
+- `replace` es el modo de `prestacions_pendents`.
+- `replace_partition` es el modo de `activitat_actual`, `act_compl`, `activitat_compl_metges` y `demanda`.
 
-Regla específica de `replace_partition`:
-
-- `activitat_actual` usa `partition_column: any_prestacio`.
-- `demanda` usa `partition_column: any_prestacio`.
-- La carga borra solo las particiones presentes en el archivo de entrada y vuelve a insertar esas filas.
+Cada flujo declara su columna de partición en el YAML. La carga sustituye las particiones presentes en el archivo de entrada.
 
 ## PostgreSQL
 

@@ -3,7 +3,7 @@
 Contrato mínimo esperado para `up_to_postgresql.readers.ReaderFactory`:
 
 - `source["type"]` acepta `csv` y `xlsx`.
-- `source["path"]` apunta al archivo de entrada y debe existir.
+- La CLI vincula en memoria el nombre de `--source` en `source["path"]`. El lector resuelve ese nombre en el directorio de entrada del entorno.
 - `ReaderFactory.create(config).read()` devuelve un `pandas.DataFrame`.
 - CSV se lee con encabezado en la primera fila por defecto.
 - XLSX se lee desde la primera hoja por defecto.
@@ -20,8 +20,7 @@ y XLSX en pruebas.
 
 ## Flujo LLEE centre/prova
 
-`llee_centreprova` usa el archivo `llee_mensual.xlsx` del entorno `test` y la hoja
-`LLEE per Centre i Prova`. La ejecución con `--execute` conserva las columnas como
+Para procesar un archivo de `llee_centreprova`, indica su nombre con `--source`. La hoja se selecciona según el YAML del flujo. La ejecución con `--execute` conserva las columnas como
 texto, elimina filas y columnas completamente vacías, detecta duplicados internos
 por `any`, `mes`, `Centre`, `Proves`, y genera un CSV procesado más un reporte JSON.
 

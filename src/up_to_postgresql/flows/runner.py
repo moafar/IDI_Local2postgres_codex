@@ -4,10 +4,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from hashlib import file_digest
 import json
 import logging
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import pandas as pd
@@ -20,8 +20,11 @@ from up_to_postgresql.loading import (
 )
 from up_to_postgresql.readers import read_source
 from up_to_postgresql.source import resolve_source_path
-from up_to_postgresql.transforms import activitat_compl_metges as metges
-from up_to_postgresql.transforms import prestacions_pendents as pending
+from up_to_postgresql.transforms import (
+    FlowTransformation,
+    TransformationError,
+    resolve_transformation,
+)
 
 
 LOGGER = logging.getLogger(__name__)
@@ -67,36 +70,41 @@ def run_flow(
     password_provider: Any | None = None,
     confirm_callback: Any | None = None,
 ) -> FlowRunResult:
-    snapshot = None
-    if config.name == pending.FLOW_NAME:
-        settings = _transformations(config)[0]
-        snapshot = {
-            "periode_informe": settings["periode_informe"],
-            "data_tall": settings["data_tall"],
-            "stage": "read",
-            "rows_published": 0,
-        }
+    report_attempts = bool((config.data.get("output") or {}).get("report_attempts"))
+    attempt: dict[str, Any] = {"stage": "read", "rows_published": 0}
     try:
+        extensions: dict[int, FlowTransformation] = {}
+        for index, settings in enumerate(_transformations(config)):
+            extension = resolve_transformation(settings["name"])
+            if extension is not None:
+                extensions[index] = extension(config.data, settings, attempt)
         return _run_flow(
-            config, load, connection_factory, password_provider, confirm_callback, snapshot
+            config,
+            load,
+            connection_factory,
+            password_provider,
+            confirm_callback,
+            extensions,
+            attempt,
+            report_attempts,
         )
-    except metges.MetgesContractError as error:
-        raise FlowRunError(str(error)) from error
     except Exception as error:
-        if snapshot is None:
+        if not report_attempts:
+            if isinstance(error, TransformationError):
+                raise FlowRunError(str(error)) from error
             raise
-        stage = snapshot["stage"]
+        stage = attempt["stage"]
         reason = (
             str(error)
-            if isinstance(error, pending.PendingSnapshotError)
-            else f"Snapshot failed during {stage} ({type(error).__name__})."
+            if isinstance(error, TransformationError)
+            else f"Execution failed during {stage} ({type(error).__name__})."
         )
-        report_path = _pending_report_path(config, "error")
+        report_path = _attempt_report_path(config, "error")
         report_path.parent.mkdir(parents=True, exist_ok=True)
         _write_report(
             report_path,
             {
-                **snapshot,
+                **attempt,
                 "flow": config.name,
                 "env": config.env,
                 "status": "error",
@@ -112,12 +120,14 @@ def _run_flow(
     connection_factory: Any,
     password_provider: Any,
     confirm_callback: Any,
-    snapshot: dict[str, Any] | None,
+    extensions: dict[int, FlowTransformation],
+    attempt: dict[str, Any],
+    report_attempts: bool,
 ) -> FlowRunResult:
     _status(config, "Iniciando pipeline")
     prepared_password: str | None = None
-    is_metges = config.name == metges.FLOW_NAME
-    if load and snapshot is None and not is_metges:
+    # Custom transformations can check the source and detail before confirmation.
+    if load and not extensions:
         _status(config, "Preparando carga a PostgreSQL")
         prepared_password = prepare_postgresql_load(
             config,
@@ -126,42 +136,16 @@ def _run_flow(
         )
         _status(config, "Carga PostgreSQL confirmada")
     _status(config, "Resolviendo archivo de origen")
-    if snapshot is not None and config.data["source"].get("path") != pending.SOURCE_FILENAME:
-        raise pending.PendingSnapshotError(f"Expected source {pending.SOURCE_FILENAME}.")
     source_path = resolve_source_path(config)
     _status(config, f"Leyendo archivo: {source_path}")
-    if is_metges:
-        source = config.data["source"]
-        year, cutoff_month, record_count = metges.check_source(
-            source_path,
-            encoding=source["encoding"],
-            delimiter=source["delimiter"],
-            expected=_validation(config)["required_columns"],
-        )
-    if snapshot is not None:
-        with source_path.open("rb") as source:
-            snapshot["source_hash"] = file_digest(source, "sha256").hexdigest()
-        expected_header = [
-            item["source"]
-            for item in config.data["load"]["column_mapping"]
-            if item["source"] not in pending.DERIVED_COLUMNS
-        ]
-        records = pending.check_csv(source_path, expected_header, snapshot)
+    for extension in extensions.values():
+        extension.before_read(source_path)
     frame = read_source(config)
-    if is_metges and (
-        len(frame) != record_count or not isinstance(frame.index, pd.RangeIndex)
-    ):
-        raise FlowRunError("CSV reader did not preserve the expected detail.")
-    if snapshot is not None:
-        if (
-            list(frame.columns) != expected_header
-            or len(frame) != records
-            or not isinstance(frame.index, pd.RangeIndex)
-            or frame.isna().any().any()
-        ):
-            raise pending.PendingSnapshotError("CSV reader did not preserve the expected detail.")
-        snapshot["stage"] = "validation"
-        _validate_pending_key(config, frame, snapshot)
+    for extension in extensions.values():
+        extension.after_read(frame)
+    attempt["stage"] = "validation"
+    for extension in extensions.values():
+        extension.validate_detail(frame)
     _status(config, f"{len(frame)} filas x {len(frame.columns)} columnas leídas")
     processing = _processing(config)
     cleaned = frame
@@ -185,15 +169,9 @@ def _run_flow(
         f"{len(empty_columns_removed)} columnas eliminadas",
     )
     _status(config, "Aplicando transformaciones")
-    if snapshot is not None:
-        snapshot["stage"] = "transformation"
-        transformed = pending.transform(frame, _transformations(config)[0], snapshot)
-    else:
-        transformed = _apply_transformations(cleaned, config)
-    if is_metges:
-        metges.check_period(transformed, year, cutoff_month)
+    attempt["stage"] = "transformation"
+    transformed, transformation_names = _apply_transformations(cleaned, config, extensions)
     transformed = _project_mapped_columns(transformed, config)
-    transformation_names = _transformation_names(config)
     _status(
         config,
         "Transformaciones aplicadas: "
@@ -230,29 +208,26 @@ def _run_flow(
     report_path = output_dir / _output_name(
         config, "report_filename", f"{config.name}_report.json"
     )
-    if load and (snapshot is not None or is_metges):
-        if snapshot is not None:
-            snapshot["stage"] = "load_confirmation"
+    if load and extensions:
+        attempt["stage"] = "load_confirmation"
         prepared_password = prepare_postgresql_load(
             config,
             password_provider=password_provider,
             confirm_callback=confirm_callback,
         )
-    if snapshot is not None:
-        if not load:
-            report_path = _pending_report_path(config, "preview")
-        snapshot["stage"] = "processed_output"
+    if report_attempts and not load:
+        report_path = _attempt_report_path(config, "preview")
+    attempt["stage"] = "processed_output"
 
     _status(config, f"Escribiendo archivo procesado: {processed_path}")
     output_header = True
-    if is_metges:
+    if (config.data.get("output") or {}).get("target_headers"):
         output_header = [item["target"] for item in config.data["load"]["column_mapping"]]
     transformed.to_csv(processed_path, index=False, encoding="utf-8", header=output_header)
     postgresql_result = None
     if load:
         _status(config, "Iniciando carga a PostgreSQL")
-        if snapshot is not None:
-            snapshot["stage"] = "load"
+        attempt["stage"] = "load"
         postgresql_result = load_to_postgresql(
             config,
             transformed,
@@ -262,8 +237,7 @@ def _run_flow(
             password=prepared_password,
             confirmed=True,
         )
-        if snapshot is not None:
-            snapshot["rows_published"] = postgresql_result.rows_loaded
+        attempt["rows_published"] = postgresql_result.rows_loaded
         _status(config, f"{postgresql_result.rows_loaded} filas cargadas en PostgreSQL")
     result = FlowRunResult(
         flow=config.name,
@@ -288,57 +262,44 @@ def _run_flow(
     )
     _status(config, f"Escribiendo reporte: {report_path}")
     report = _report(config, result)
-    if snapshot is not None:
-        snapshot["stage"] = "report"
-        report.update(snapshot, stage="completed", status="success")
-        report["steps"] = [
-            "read_source",
-            "validate_full_detail",
-            "filter_and_derive_pending_prestations",
-            "project_and_validate_output",
-            "write_processed_output",
-            *(["load_postgresql"] if load else []),
-            "write_execution_report",
-        ]
-    _write_report(report_path, report)
+    attempt["stage"] = "report"
+    if report_attempts:
+        report.update(attempt, stage="completed", status="success")
+        steps = [step for extension in extensions.values() for step in extension.report_steps]
+        if steps:
+            report["steps"] = [
+                *steps,
+                "write_processed_output",
+                *(["load_postgresql"] if load else []),
+                "write_execution_report",
+            ]
+    _write_report(report_path, report, atomic=report_attempts and load)
     _status(config, "Pipeline completado")
     return result
 
 
-def _validate_pending_key(
-    config: FlowConfig, frame: pd.DataFrame, snapshot: dict[str, Any]
-) -> None:
-    validation = _validation(config)
-    key, missing = _duplicate_key(validation, frame)
-    snapshot["duplicate_key"] = key
-    if key != pending.KEY or missing:
-        raise pending.PendingSnapshotError("Expected the complete source key.")
-    _check_required_columns(validation, frame, [])
-    key_values = frame.loc[:, list(key)]
-    duplicates = int(key_values.duplicated(keep=False).sum())
-    incomplete = int(key_values.apply(lambda col: col.str.strip().eq("")).any(axis=1).sum())
-    snapshot.update(
-        distinct_keys=len(key_values.drop_duplicates()),
-        incomplete_key_rows=incomplete,
-        duplicate_rows=duplicates,
-    )
-    if frame.empty:
-        raise pending.PendingSnapshotError("CSV contains no detail rows.")
-    if incomplete or duplicates:
-        raise pending.PendingSnapshotError(
-            f"Invalid source key: {incomplete} incomplete rows, {duplicates} duplicate rows."
-        )
-
-
-def _pending_report_path(config: FlowConfig, suffix: str) -> Path:
+def _attempt_report_path(config: FlowConfig, suffix: str) -> Path:
     path = _output_base_dir(config) / _output_name(
         config, "report_filename", f"{config.name}_report.json"
     )
     return path.with_stem(f"{path.stem}_{suffix}")
 
 
-def _write_report(path: Path, report: dict[str, Any]) -> None:
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+def _write_report(path: Path, report: dict[str, Any], *, atomic: bool = False) -> None:
+    content = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    if not atomic:
+        path.write_text(content, encoding="utf-8")
+        return
+    with NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    ) as stream:
+        temporary_path = Path(stream.name)
+        try:
+            stream.write(content)
+            stream.close()
+            temporary_path.replace(path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
 
 def _drop_empty(
@@ -358,14 +319,28 @@ def _drop_empty(
     return frame.loc[non_empty_rows, non_empty_columns].copy()
 
 
-def _apply_transformations(configured_frame: pd.DataFrame, config: FlowConfig) -> pd.DataFrame:
+def _apply_transformations(
+    configured_frame: pd.DataFrame,
+    config: FlowConfig,
+    extensions: dict[int, FlowTransformation],
+) -> tuple[pd.DataFrame, tuple[str, ...]]:
     frame = configured_frame.copy()
-    processing = _processing(config)
-    trim_strings = processing.get("trim_strings")
+    names: list[str] = []
+    trim_strings = _processing(config).get("trim_strings")
     if trim_strings not in (None, False):
         frame = _trim_strings(frame, "all" if trim_strings is True else trim_strings)
-    for transformation in _transformations(config):
+        names.append("trim_strings")
+    for index, transformation in enumerate(_transformations(config)):
         name = transformation["name"]
+        extension = extensions.get(index)
+        if extension is not None:
+            result = extension.transform(frame)
+            if result is not None:
+                frame = result
+                names.append(name)
+            continue
+
+        names.append(name)
 
         if name == "trim_strings":
             frame = _trim_strings(frame, transformation.get("columns"))
@@ -395,7 +370,7 @@ def _apply_transformations(configured_frame: pd.DataFrame, config: FlowConfig) -
             continue
 
         raise FlowRunError(f"Unsupported transformation {name!r}.")
-    return frame
+    return frame, tuple(names)
 
 
 def _project_mapped_columns(frame: pd.DataFrame, config: FlowConfig) -> pd.DataFrame:
@@ -434,13 +409,6 @@ def _transformations(config: FlowConfig) -> list[dict[str, Any]]:
             raise FlowRunError("Each flow transformation requires a name.")
         transformations.append(transformation)
     return transformations
-
-
-def _transformation_names(config: FlowConfig) -> tuple[str, ...]:
-    names = [transformation["name"] for transformation in _transformations(config)]
-    if _processing(config).get("trim_strings") not in (None, False):
-        names.insert(0, "trim_strings")
-    return tuple(names)
 
 
 def _trim_strings(frame: pd.DataFrame, raw_columns: Any) -> pd.DataFrame:

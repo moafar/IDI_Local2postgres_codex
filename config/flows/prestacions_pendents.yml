@@ -1,7 +1,6 @@
 name: prestacions_pendents
 source:
   type: csv
-  path: prestacions_pendents.csv
   encoding: utf-8
   delimiter: ";"
   header_row: 2
@@ -20,8 +19,8 @@ validation:
   duplicate_policy: error
 transformations:
   - name: prestacions_pendents
-    periode_informe: "2026-10"
-    data_tall: "2026-11-09"
+    filename_pattern: prestacions_pendents_(?P<year>[0-9]{4})(?P<month>0[1-9]|1[0-2])[.]csv
+    source_title: Detall
     intervencionistes: "Procediments intervencionistes"
     nivell_9_fragments:
       - "guia"
@@ -45,6 +44,7 @@ transformations:
       VC: "IDI Terres de l'Ebre"
       VH: "IDI Vall d'Hebron"
 output:
+  report_attempts: true
   processed_filename: prestacions_pendents_processed.csv
   report_filename: prestacions_pendents_report.json
 load:
@@ -107,7 +107,7 @@ load:
     - source: Període informe
       target: periode_informe  # TEXT, YYYY-MM
     - source: Data tall
-      target: data_tall  # TEXT, entrada ISO YYYY-MM-DD
+      target: data_tall  # TEXT, cierre del período YYYY-MM-DD
     - source: Mes prestació número
       target: mes_prestacio_numero  # TEXT, 1–12
     - source: Mes

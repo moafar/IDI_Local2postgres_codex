@@ -143,27 +143,29 @@ def test_run_flow_uses_source_override_and_reports_real_file(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("raw_path", "message"),
     [
-        ("/tmp/input.csv", "relative"),
-        ("../input.csv", r"\.\."),
+        ("/tmp/input.csv", "without directories"),
+        ("../input.csv", "without directories"),
         ("missing.csv", "Source file not found"),
+        ("outside.csv", "inside paths.input_base_dir"),
     ],
 )
 def test_run_flow_rejects_invalid_source_override(
     tmp_path: Path, raw_path: str, message: str
 ) -> None:
     pytest.importorskip("pandas")
-    config = with_source_path(
-        FlowConfig(
-            name="sample",
-            env="test",
-            data={
-                "paths": {"input_base_dir": str(tmp_path), "output_base_dir": str(tmp_path)},
-                "source": {"type": "csv"},
-            },
-        ),
-        raw_path,
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    external = tmp_path / "outside.csv"
+    external.write_text("id\n1\n", encoding="utf-8")
+    (input_dir / external.name).symlink_to(external)
+    config = FlowConfig(
+        name="sample",
+        env="test",
+        data={
+            "paths": {"input_base_dir": str(input_dir), "output_base_dir": str(tmp_path)},
+            "source": {"type": "csv", "path": raw_path},
+        },
     )
-
     with pytest.raises((SourcePathError, FileNotFoundError), match=message):
         run_flow(config)
 
@@ -314,7 +316,9 @@ def test_llee_centreprova_reads_real_xlsx_and_writes_outputs(tmp_path: Path) -> 
     data = dict(resolved.data)
     data["paths"] = dict(data["paths"])
     data["paths"]["output_dir"] = str(tmp_path)
-    config = FlowConfig(name=resolved.name, env=resolved.env, data=data)
+    config = with_source_path(
+        FlowConfig(name=resolved.name, env=resolved.env, data=data), "llee_centreprova.xlsx"
+    )
 
     result = run_flow(config)
 

@@ -39,10 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--source",
-        help=(
-            "Source file for this execution, relative to paths.input_base_dir. "
-            "Overrides source.path in memory only."
-        ),
+        required=True,
+        help="Source filename in the environment's input directory, without directories.",
     )
     return parser
 
@@ -55,8 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         FlowRegistry().require(args.flow)
         config = resolve_flow_config(args.flow, args.env)
-        if args.source is not None:
-            config = with_source_path(config, args.source)
+        config = with_source_path(config, args.source)
         result = run_flow(config, load=args.load) if args.execute else None
     except (
         ConfigError,

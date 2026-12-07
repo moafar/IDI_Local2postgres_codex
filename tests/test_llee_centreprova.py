@@ -11,6 +11,7 @@ import pytest
 from up_to_postgresql.config.resolver import resolve_flow_config
 from up_to_postgresql.flows import run_flow
 from up_to_postgresql.readers import read_source
+from up_to_postgresql.source import with_source_path
 
 
 FLOW_NAME = "llee_centreprova"
@@ -44,7 +45,6 @@ def test_llee_centreprova_config_points_to_real_sheet_and_outputs() -> None:
         "encoding": "utf-8",
         "delimiter": ",",
         "type": "xlsx",
-        "path": "llee_mensual.xlsx",
         "sheet": SHEET_NAME,
         "header_row": 1,
     }
@@ -69,7 +69,8 @@ def test_llee_centreprova_reads_real_xlsx_as_text() -> None:
     pytest.importorskip("openpyxl")
     assert SOURCE_FILE.exists(), f"Missing real fixture: {SOURCE_FILE}"
 
-    frame = read_source(resolve_flow_config(FLOW_NAME, "test"))
+    config = with_source_path(resolve_flow_config(FLOW_NAME, "test"), SOURCE_FILE.name)
+    frame = read_source(config)
 
     assert frame.shape == (252, 15)
     assert list(frame.columns) == EXPECTED_COLUMNS
@@ -100,7 +101,8 @@ def test_llee_centreprova_real_input_has_no_blank_rows_columns_or_duplicates() -
     pytest.importorskip("pandas")
     pytest.importorskip("openpyxl")
 
-    frame = read_source(resolve_flow_config(FLOW_NAME, "test"))
+    config = with_source_path(resolve_flow_config(FLOW_NAME, "test"), SOURCE_FILE.name)
+    frame = read_source(config)
     stripped = frame.map(lambda value: str(value).strip())
 
     assert not stripped.eq("").all(axis=1).any()
@@ -110,7 +112,7 @@ def test_llee_centreprova_real_input_has_no_blank_rows_columns_or_duplicates() -
 
 
 def test_llee_centreprova_processed_output_and_report_contract(tmp_path: Path) -> None:
-    config = resolve_flow_config(FLOW_NAME, "test")
+    config = with_source_path(resolve_flow_config(FLOW_NAME, "test"), SOURCE_FILE.name)
     config.data["paths"]["output_base_dir"] = str(tmp_path)
 
     result = run_flow(config)

@@ -2,7 +2,6 @@ name: td_urgencies
 
 source:
   type: xlsx
-  path: td_urgencies.xlsx
   sheet: td_urgencies
   header_row: 1
 

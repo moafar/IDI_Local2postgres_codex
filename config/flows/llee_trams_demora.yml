@@ -1,7 +1,6 @@
 name: llee_trams_demora
 source:
   type: xlsx
-  path: llee_trams.xlsx
   sheet: llee_trams
   header_row: 1
 processing:

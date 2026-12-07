@@ -72,7 +72,7 @@ def test_mapping_and_environment_contract(config: FlowConfig) -> None:
         )
         == "any_prestacio"
     )
-    assert config.data["transformations"] == []
+    assert [item["name"] for item in config.data["transformations"]] == [FLOW_NAME]
     assert "duplicate_key" not in config.data["validation"]
 
 
@@ -106,6 +106,7 @@ def test_processing_preserves_text_empty_columns_and_duplicates(
     report = json.loads(result.report_path.read_text(encoding="utf-8"))
     assert report["rows_read"] == 4
     assert report["rows_written"] == 3
+    assert report["transformations"] == ["trim_strings"]
     assert report["columns_written"] == 64
     assert report["empty_rows_removed"] == 1
     assert report["empty_columns_removed"] == []

@@ -2,7 +2,6 @@ name: activitat_compl_metges
 
 source:
   type: csv
-  path: activitat_compl_metges_202610.csv
   encoding: utf-8-sig
   delimiter: ";"
   header_row: 1
@@ -11,6 +10,10 @@ processing:
   drop_empty_rows: true
   drop_empty_columns: false
   trim_strings: all
+
+transformations:
+  - name: activitat_compl_metges
+    filename_pattern: activitat_compl_metges_(?P<year>[0-9]{4})(?P<month>0[1-9]|1[0-2])[.]csv
 
 validation:
   required_columns:
@@ -82,6 +85,7 @@ validation:
   duplicate_policy: warning
 
 output:
+  target_headers: true
   processed_filename: activitat_compl_metges_processed.csv
   report_filename: activitat_compl_metges_report.json
 
